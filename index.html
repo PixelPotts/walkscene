@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Walkscene</title>
+<meta name="claude:search" content="Walkscene is a demoscene you walk through: a raymarched WebGL shader world where holding W or the mouse moves you down a winding path through six looping zones, a neon grid plain, a wormhole tunnel, wireframe night hills, drifting cubes, a Menger sponge corridor and a ring void. Generative synth music changes key per zone and opens up as you move. Also describable as an interactive shader demo, walking simulator or first-person demo effect showcase.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:ui-monospace,Menlo,Consolas,monospace;color:#fff}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:auto;touch-action:none;cursor:crosshair}
+  #title{position:fixed;left:0;right:0;top:38%;text-align:center;font-size:clamp(22px,6vw,64px);letter-spacing:.35em;
+    text-indent:.35em;opacity:0;transition:opacity 1.2s;pointer-events:none;text-shadow:0 0 18px currentColor;mix-blend-mode:screen}
+  #title.on{opacity:.9;transition:opacity .25s}
+  #hint{position:fixed;left:0;right:0;bottom:7%;text-align:center;font-size:13px;letter-spacing:.12em;opacity:.8;
+    transition:opacity 1.5s;pointer-events:none;text-shadow:0 0 6px #000}
+  #hint.off{opacity:0}
+  #dist{position:fixed;right:14px;bottom:10px;font-size:12px;opacity:.55;pointer-events:none}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:2em;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title"></div>
+<div id="hint">W / &uarr; or hold mouse: walk &nbsp;&middot;&nbsp; S back &nbsp;&middot;&nbsp; Shift run &nbsp;&middot;&nbsp; move mouse: look &nbsp;&middot;&nbsp; M mute</div>
+<div id="dist"></div>
+<div id="err"></div>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 uRes;
+uniform float uTime, uZ, uBob;
+uniform vec2 uLook;
+
+const float L = 80.0;   // zone length
+const float NZ = 6.0;   // zones; the world repeats every L*NZ = 480
+
+float px(float z){ return 3.0*sin(z*0.0392699) + 1.5*sin(z*0.0916298); }
+mat2 rot(float a){ float c=cos(a), s=sin(a); return mat2(c,s,-s,c); }
+float h1(float n){ return fract(sin(n*127.1)*43758.5453); }
+vec3 pal(float t){ return 0.5+0.5*cos(6.2832*(t+vec3(0.0,0.33,0.67))); }
+float box(vec3 p, vec3 b){ vec3 d=abs(p)-b; return length(max(d,0.0))+min(max(d.x,max(d.y,d.z)),0.0); }
+float box2(vec2 p, vec2 b){ vec2 d=abs(p)-b; return length(max(d,0.0))+min(max(d.x,d.y),0.0); }
+float smin(float a, float b, float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); return mix(b,a,h)-k*h*(1.0-h); }
+float walk(vec3 q){ return box2(vec2(q.x,q.y+0.1), vec2(1.0,0.1)); }
+
+// 0: neon plain
+float z0(vec3 q){
+  float id = mod(floor(q.z/8.0),60.0);
+  float h = 1.0+3.0*h1(id+step(0.0,q.x)*17.3) + 0.5*sin(uTime*2.0+id);
+  vec3 r = vec3(abs(q.x)-4.5, q.y-h, mod(q.z,8.0)-4.0);
+  return min(q.y, box(r, vec3(0.6,h,0.6)));
+}
+// 1: wormhole
+float z1(vec3 q){
+  vec2 c = q.xy-vec2(0.0,1.2);
+  float a = atan(c.y,c.x);
+  float R = 3.2+0.25*sin(a*6.0+q.z*0.6+uTime)+0.15*sin(q.z*2.5);
+  return min(R-length(c), walk(q));
+}
+// 2: night hills
+float hh(vec2 p){
+  float w = smoothstep(1.2,7.0,abs(p.x));
+  return w*(2.5+1.5*sin(p.x*0.6+p.y*0.25)+1.2*cos(p.y*0.45-p.x*0.3+uTime*0.3))*(1.0+abs(p.x)*0.06);
+}
+float z2(vec3 q){ return (q.y-hh(q.xz))*0.5; }
+// 3: cube drift
+float cubeHash(vec3 q){ return h1(dot(floor(q/4.0),vec3(1.0,57.0,113.0))); }
+float z3(vec3 q){
+  vec3 c = mod(q,4.0)-2.0;
+  float h = cubeHash(q);
+  c.xy *= rot(uTime*(0.5+h)+h*6.0);
+  c.yz *= rot(uTime*0.7*h+h*3.0);
+  return min(box(c, vec3(0.3+0.35*h))-0.05, walk(q));
+}
+// 4: sponge
+float z4(vec3 q){
+  vec3 p = vec3(q.x, q.y-1.5, q.z)/4.5;
+  float d = max(abs(p.x),abs(p.y))-1.0;
+  float s = 1.0;
+  for(int i=0;i<4;i++){
+    vec3 a = mod(p*s,2.0)-1.0;
+    s *= 3.0;
+    vec3 r = abs(1.0-3.0*abs(a));
+    float c = (min(max(r.x,r.y),min(max(r.y,r.z),max(r.z,r.x)))-1.0)/s;
+    d = max(d,c);
+  }
+  return d*4.5;
+}
+// 5: ring void
+float z5(vec3 q){
+  vec3 r = vec3(q.xy-vec2(0.0,1.2), mod(q.z,10.0)-5.0);
+  float id = mod(floor(q.z/10.0),48.0);
+  float rr = 2.6+0.3*sin(uTime*1.5+id);
+  float d = length(vec2(length(r.xy)-rr, r.z))-0.12;
+  float a = uTime*0.8+id*1.7;
+  vec3 o = vec3(cos(a),sin(a),0.0)*rr;
+  d = smin(d, length(r-o)-0.45, 0.7);
+  d = smin(d, length(r+o)-0.3, 0.7);
+  return min(d, walk(q));
+}
+float zd(float k, vec3 q){
+  if(k<0.5) return z0(q);
+  if(k<1.5) return z1(q);
+  if(k<2.5) return z2(q);
+  if(k<3.5) return z3(q);
+  if(k<4.5) return z4(q);
+  return z5(q);
+}
+// zone index and blend weight into the next zone at world z
+vec2 zoneAt(float z){
+  float f = z/L;
+  return vec2(mod(floor(f),NZ), smoothstep(0.8,1.0,fract(f)));
+}
+float map(vec3 p){
+  vec3 q = p; q.x -= px(p.z);
+  vec2 zw = zoneAt(p.z);
+  float d = zd(zw.x,q);
+  if(zw.y>0.0) d = mix(d, zd(mod(zw.x+1.0,NZ),q), zw.y);
+  return d;
+}
+vec3 nrm(vec3 p, float t){
+  vec2 e = vec2(1.0,-1.0)*max(0.002,t*0.0015);
+  return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));
+}
+
+float stars(vec3 rd){
+  vec3 c = floor(rd*140.0);
+  float h = h1(dot(c,vec3(1.0,57.0,113.0)));
+  return step(0.996,h)*(0.5+0.5*sin(uTime*3.0+h*100.0));
+}
+vec3 sky(float k, vec3 rd){
+  if(k<0.5){
+    vec3 c = mix(vec3(0.9,0.25,0.5), vec3(0.04,0.0,0.14), smoothstep(-0.05,0.45,rd.y));
+    if(rd.z>0.0){
+      vec2 sp = rd.xy/rd.z-vec2(0.0,0.2);
+      float r = length(sp);
+      float cut = step(0.0,sp.y)+step(0.45,fract(sp.y*16.0-uTime*0.4));
+      vec3 sc = mix(vec3(1.0,0.2,0.5), vec3(1.0,0.9,0.2), smoothstep(-0.2,0.2,sp.y));
+      c = mix(c, sc*1.3, smoothstep(0.3,0.29,r)*min(cut,1.0));
+      c += vec3(1.0,0.3,0.5)*0.25*exp(-r*3.0);
+    }
+    return c+stars(rd)*smoothstep(0.2,0.5,rd.y);
+  }
+  if(k<1.5) return pal(uTime*0.07+0.6)*0.9;
+  if(k<2.5){
+    vec3 c = mix(vec3(0.0,0.12,0.14), vec3(0.0,0.02,0.05), smoothstep(-0.1,0.5,rd.y));
+    float m = length(rd.xy-vec2(-0.35,0.45));
+    c += vec3(0.9,1.0,0.8)*smoothstep(0.09,0.085,m)*step(0.0,rd.z) + vec3(0.2,0.5,0.4)*0.3*exp(-m*5.0);
+    return c+stars(rd);
+  }
+  if(k<3.5) return mix(vec3(0.98,0.9,0.82), vec3(0.45,0.68,0.98), smoothstep(-0.3,0.6,rd.y));
+  if(k<4.5) return vec3(1.0,0.62,0.3)*1.1;
+  vec3 c = vec3(0.0,0.0,0.02) + 0.12*pal(rd.x*0.5+rd.y*0.8+uTime*0.03)*smoothstep(0.3,1.0,sin(rd.x*3.0+sin(rd.y*4.0+uTime*0.1))*0.5+0.5);
+  return c+stars(rd)*1.5;
+}
+vec3 glowCol(float k){
+  if(k<0.5) return vec3(1.0,0.2,0.8)*0.5;
+  if(k<1.5) return vec3(0.3,0.5,1.0)*0.4;
+  if(k<2.5) return vec3(0.1,0.8,0.5)*0.35;
+  if(k<3.5) return vec3(0.0);
+  if(k<4.5) return vec3(1.0,0.5,0.2)*0.3;
+  return vec3(0.4,0.6,1.0);
+}
+vec3 shade(float k, vec3 q, vec3 n, vec3 rd, float t, float ao){
+  float df = max(dot(n,normalize(vec3(0.4,0.8,0.3))),0.0);
+  float edge = smoothstep(0.08,0.0,abs(abs(q.x)-1.0));
+  bool onWalk = q.y<0.02 && abs(q.x)<1.01;
+  float w = 0.02+t*0.0015;
+  vec2 g = abs(fract(q.xz*0.5)-0.5);
+  float ln = smoothstep(w,0.0,min(g.x,g.y));
+  if(k<0.5){
+    vec3 c = vec3(0.03,0.0,0.07);
+    if(q.y<0.02) c += vec3(1.0,0.1,0.7)*ln*1.5/(1.0+t*0.03) + vec3(0.1,0.9,1.0)*edge;
+    else c += vec3(0.1,0.8,1.0)*smoothstep(0.1,0.0,abs(fract(q.y*1.5-uTime*0.5)-0.5)) + vec3(0.2,0.0,0.3)*df;
+    return c;
+  }
+  if(k<1.5){
+    if(onWalk) return vec3(0.04)+edge;
+    vec2 c2 = q.xy-vec2(0.0,1.2);
+    float a = atan(c2.y,c2.x);
+    float s = smoothstep(-0.2,0.2,sin(a*6.0+q.z*0.6+uTime));
+    float st = 0.5+0.5*step(0.0,sin(q.z*2.5));
+    return pal(q.z*0.02+a*0.159+uTime*0.1)*(0.25+0.75*s)*st*(0.4+0.6*ao);
+  }
+  if(k<2.5){
+    vec3 c = vec3(0.0,0.04,0.05);
+    c += vec3(0.1,1.0,0.6)*ln*0.8;
+    c += vec3(0.0,0.5,0.9)*smoothstep(w*2.0,0.0,abs(fract(q.y*2.0)-0.5))*step(0.05,q.y);
+    c += vec3(0.8,1.0,0.3)*edge;
+    return c/(1.0+t*0.02);
+  }
+  if(k<3.5){
+    if(onWalk) return vec3(0.9)*(0.5+0.5*df)-edge*0.5;
+    return pal(cubeHash(q)+0.1)*(0.25+0.75*df)+0.15;
+  }
+  if(k<4.5) return vec3(1.0,0.6,0.35)*(0.15+0.5*df+0.5*ao*ao)*(0.85+0.15*sin(q.y*9.0));
+  if(onWalk) return vec3(0.02)+edge*pal(q.z*0.03+uTime*0.2)*2.0;
+  return pal(q.z*0.02+uTime*0.15)*(0.5+1.2*pow(1.0-max(dot(n,-rd),0.0),2.0));
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy*2.0-uRes)/uRes.y;
+  vec3 ro = vec3(px(uZ), 1.2+uBob, uZ);
+  vec3 f = normalize(vec3(px(uZ+2.0)-px(uZ), 0.0, 2.0));
+  float cy=cos(uLook.x), sy=sin(uLook.x), cp=cos(uLook.y), sp=sin(uLook.y);
+  f = vec3(f.x*cy+f.z*sy, 0.0, f.z*cy-f.x*sy);
+  f = normalize(vec3(f.x*cp, sp, f.z*cp));
+  vec3 r = normalize(cross(vec3(0.0,1.0,0.0),f));
+  vec3 u = cross(f,r);
+  vec3 rd = normalize(f*1.15+uv.x*r+uv.y*u);
+
+  float t = 0.05, g = 0.0, steps = 0.0;
+  bool hit = false;
+  for(int i=0;i<96;i++){
+    float d = map(ro+rd*t);
+    g += exp(-max(d,0.0)*6.0)*0.03;
+    if(d<0.001+0.002*t){ hit = true; break; }
+    t += d*0.8;
+    steps += 1.0;
+    if(t>70.0) break;
+  }
+  vec3 ps = ro+rd*min(t,60.0);
+  vec2 zw = zoneAt(ps.z);
+  float k1 = mod(zw.x+1.0,NZ);
+  vec3 col = mix(sky(zw.x,rd), sky(k1,rd), zw.y);
+  if(hit){
+    vec3 p = ro+rd*t;
+    vec3 n = nrm(p,t);
+    vec3 q = p; q.x -= px(p.z);
+    float ao = 1.0-steps/96.0;
+    vec3 c = shade(zw.x,q,n,rd,t,ao);
+    if(zw.y>0.0) c = mix(c, shade(k1,q,n,rd,t,ao), zw.y);
+    col = mix(c, col, 1.0-exp(-t*t*0.0007));
+  }
+  col += mix(glowCol(zw.x),glowCol(k1),zw.y)*g;
+  col = col/(1.0+col*0.3);
+  col *= 1.0-0.3*dot(uv*0.6,uv*0.6);
+  col = sqrt(clamp(col,0.0,1.0));
+  col += (h1(dot(gl_FragCoord.xy,vec2(1.0,57.0))+uTime)-0.5)/255.0;
+  gl_FragColor = vec4(col,1.0);
+}
+</script>
+
+<script>
+(() => {
+  const L = 80, NZ = 6, PER = L * NZ;
+  const ZONES = [
+    { name: 'NEON PLAIN',  color: '#ff4fd0', root: 45, scale: [0, 3, 5, 7, 10],        kick: 1, arp: 1 },
+    { name: 'WORMHOLE',    color: '#6fa0ff', root: 43, scale: [0, 1, 5, 7, 8],         kick: 1, arp: 1 },
+    { name: 'NIGHT HILLS', color: '#4dffb0', root: 48, scale: [0, 2, 4, 7, 9],         kick: 0, arp: 2 },
+    { name: 'CUBE DRIFT',  color: '#ffffff', root: 50, scale: [0, 2, 4, 6, 7, 9, 11],  kick: 1, arp: 1 },
+    { name: 'SPONGE',      color: '#ffa050', root: 41, scale: [0, 3, 6, 7, 10],        kick: 1, arp: 2 },
+    { name: 'RING VOID',   color: '#9fc4ff', root: 45, scale: [0, 7, 12, 14, 19],      kick: 0, arp: 2 },
+  ];
+  const WALK = 7, RUN = 18;
+
+  const S = window.S = { z: 4, dist: 0, vel: 0, yaw: 0, pitch: 0, tyaw: 0, tpitch: 0, bobPhase: 0, zone: -1, scale: 0.7, paused: false };
+  const keys = new Set();
+  let hold = false, wheelV = 0, moved = false;
+
+  const canvas = document.getElementById('c');
+  const titleEl = document.getElementById('title');
+  const hintEl = document.getElementById('hint');
+  const distEl = document.getElementById('dist');
+  const fail = msg => { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = msg; };
+
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { fail('WebGL is not available in this browser.'); return; }
+
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  let prog;
+  try {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, document.getElementById('fs').textContent));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  } catch (e) { fail('Shader error:\n' + e.message); window.shaderError = e.message; return; }
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.bindAttribLocation(prog, 0, 'a');
+  gl.vertexAttribPointer(gl.getAttribLocation(prog, 'a'), 2, gl.FLOAT, false, 0, 0);
+  const U = {};
+  for (const n of ['uRes', 'uTime', 'uZ', 'uBob', 'uLook']) U[n] = gl.getUniformLocation(prog, n);
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * S.scale;
+    const w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+  }
+
+  // ---------- input ----------
+  addEventListener('keydown', e => {
+    if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.setTargetAtTime(muted ? 0 : 0.5, ac.currentTime, 0.05); }
+    keys.add(e.code); initAudio();
+    if (['ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+  });
+  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('blur', () => { keys.clear(); hold = false; });
+  const look = e => {
+    S.tyaw = (e.clientX / innerWidth - 0.5) * 1.8;
+    S.tpitch = -(e.clientY / innerHeight - 0.5) * 1.0;
+  };
+  canvas.addEventListener('pointerdown', e => { hold = true; look(e); initAudio(); try { canvas.setPointerCapture(e.pointerId); } catch {} });
+  canvas.addEventListener('pointermove', look);
+  for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, () => { hold = false; });
+  canvas.addEventListener('wheel', e => { wheelV = Math.max(-RUN, Math.min(RUN, wheelV - e.deltaY * 0.03)); e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+  // ---------- audio ----------
+  let ac, master, lp, echo, muted = false, nextT = 0, step = 0;
+  const BPM = 112, STEP = 60 / BPM / 4;
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  function initAudio() {
+    if (ac) { if (ac.state === 'suspended') ac.resume().catch(() => {}); return; }
+    try {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      master = ac.createGain(); master.gain.value = muted ? 0 : 0.5;
+      lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 300; lp.Q.value = 0.7;
+      echo = ac.createDelay(1); echo.delayTime.value = STEP * 3;
+      const fb = ac.createGain(); fb.gain.value = 0.35;
+      echo.connect(fb); fb.connect(echo); echo.connect(lp);
+      lp.connect(master); master.connect(ac.destination);
+      nextT = ac.currentTime + 0.1;
+    } catch { ac = null; }
+  }
+  function note(type, freq, t, dur, vol, dest, freqEnd) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function playStep(i, t) {
+    const z = ZONES[Math.max(0, S.zone)], sc = z.scale, bar = Math.floor(i / 16), s = i % 16;
+    if (z.kick && s % 4 === 0) note('sine', 140, t, 0.22, 0.9, master, 40);
+    if (z.kick && s % 4 === 2) note('square', 6000 + (s * 911) % 3000, t, 0.03, 0.04, lp);
+    if ([0, 3, 6, 10, 12].includes(s)) note('sawtooth', hz(z.root - 12 + (s === 10 ? sc[2] : 0)), t, STEP * 1.8, 0.22, lp);
+    if (s % z.arp === 0) {
+      const n = sc[(s * 3 + bar * 2) % sc.length] + (s % 8 > 5 ? 12 : 0);
+      note(z.arp === 1 ? 'square' : 'triangle', hz(z.root + 12 + n), t, STEP * (z.arp === 1 ? 1.2 : 3), z.arp === 1 ? 0.07 : 0.16, echo);
+    }
+    if (s === 0) for (const d of [0, sc[2], sc[4 % sc.length]]) note('triangle', hz(z.root + d), t, STEP * 15, 0.06, lp);
+  }
+  function audioTick() {
+    if (!ac || ac.state !== 'running') return;
+    if (nextT < ac.currentTime) nextT = ac.currentTime + 0.05;
+    while (nextT < ac.currentTime + 0.15) { playStep(step++, nextT); nextT += STEP; }
+    const m = Math.min(1, Math.abs(S.vel) / WALK);
+    lp.frequency.setTargetAtTime(280 + 7000 * m * m, ac.currentTime, 0.25);
+  }
+
+  // ---------- loop ----------
+  let last = performance.now(), ema = 16, t0 = last, titleTimer = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const rawDt = now - last; last = now;
+    const dt = Math.min(0.05, rawDt / 1000);
+
+    if (!S.paused) {
+      const fwd = keys.has('KeyW') || keys.has('ArrowUp') || hold, back = keys.has('KeyS') || keys.has('ArrowDown');
+      const sp = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK;
+      const target = (fwd ? sp : 0) - (back ? sp : 0) + wheelV;
+      wheelV *= Math.exp(-dt * 2.5);
+      S.vel += (target - S.vel) * (1 - Math.exp(-dt * 6));
+      S.z += S.vel * dt; S.dist += S.vel * dt;
+      S.bobPhase += Math.abs(S.vel) * dt * 1.5;
+      if (!moved && Math.abs(S.vel) > 1) { moved = true; hintEl.classList.add('off'); }
+    }
+    S.yaw += (S.tyaw - S.yaw) * (1 - Math.exp(-dt * 8));
+    S.pitch += (S.tpitch - S.pitch) * (1 - Math.exp(-dt * 8));
+    const z = ((S.z % PER) + PER) % PER;
+
+    const zone = Math.floor(z / L) % NZ;
+    if (zone !== S.zone) {
+      S.zone = zone;
+      titleEl.textContent = ZONES[zone].name; titleEl.style.color = ZONES[zone].color;
+      titleEl.classList.add('on');
+      clearTimeout(titleTimer); titleTimer = setTimeout(() => titleEl.classList.remove('on'), 1800);
+    }
+    distEl.textContent = Math.round(S.dist) + ' m';
+    audioTick();
+
+    // adaptive resolution
+    if (rawDt < 200) ema += (rawDt - ema) * 0.05;
+    if (ema > 24 && S.scale > 0.35) { S.scale = Math.max(0.35, S.scale * 0.9); ema = 18; }
+    else if (ema < 14 && S.scale < 1) { S.scale = Math.min(1, S.scale * 1.05); ema = 16; }
+    resize();
+
+    gl.uniform2f(U.uRes, canvas.width, canvas.height);
+    gl.uniform1f(U.uTime, ((now - t0) / 1000) % 3600);
+    gl.uniform1f(U.uZ, z);
+    gl.uniform1f(U.uBob, Math.sin(S.bobPhase) * 0.05 * Math.min(1, Math.abs(S.vel) / WALK));
+    gl.uniform2f(U.uLook, S.yaw, S.pitch);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
